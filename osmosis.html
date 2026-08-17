@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Osmosis & Diffusion Grid Simulator</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background-color: #0f172a;
+            color: #f8fafc;
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        h1 { margin-bottom: 5px; font-size: 1.5rem; color: #38bdf8; }
+        p.subtitle { color: #94a3b8; margin-top: 0; font-size: 0.9rem; margin-bottom: 20px; }
+        
+        .main-container {
+            display: flex;
+            gap: 20px;
+            flex-wrap: wrap;
+            justify-content: center;
+        }
+        
+        .canvas-container {
+            background: #1e293b;
+            padding: 15px;
+            border-radius: 12px;
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.3);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        
+        canvas {
+            border: 2px solid #334155;
+            border-radius: 6px;
+            cursor: crosshair;
+            background-color: #000;
+        }
+
+        .controls-panel {
+            background: #1e293b;
+            padding: 20px;
+            border-radius: 12px;
+            width: 320px;
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.3);
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+
+        .control-group {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+        }
+
+        label {
+            font-size: 0.85rem;
+            color: #cbd5e1;
+            font-weight: 600;
+        }
+
+        select, input, button {
+            background: #0f172a;
+            color: #f8fafc;
+            border: 1px solid #475569;
+            padding: 8px 12px;
+            border-radius: 6px;
+            font-size: 0.9rem;
+        }
+
+        button {
+            cursor: pointer;
+            font-weight: 600;
+            transition: background 0.2s;
+        }
+
+        button.primary { background: #0284c7; border-color: #0369a1; }
+        button.primary:hover { background: #0369a1; }
+        
+        button.danger { background: #b91c1c; border-color: #991b1b; }
+        button.danger:hover { background: #991b1b; }
+
+        button.success { background: #16a34a; border-color: #15803d; }
+        button.success:hover { background: #15803d; }
+
+        .chambers-box {
+            background: #0f172a;
+            border: 1px solid #334155;
+            padding: 10px;
+            border-radius: 6px;
+            font-size: 0.85rem;
+            max-height: 150px;
+            overflow-y: auto;
+        }
+
+        .tooltip {
+            margin-top: 10px;
+            font-size: 0.8rem;
+            color: #94a3b8;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>Osmosis & Diffusion Simulator</h1>
+    <p class="subtitle">10x10 Cellular Automaton Model with Fick's Law & Chamber Detection</p>
+
+    <div class="main-container">
+        <!-- Canvas & Live Hover Panel -->
+        <div class="canvas-container">
+            <canvas id="simCanvas" width="500" height="500"></canvas>
+            <div class="tooltip" id="hoverInfo">Hover over any cell to inspect values</div>
+        </div>
+
+        <!-- Controls & Configuration -->
+        <div class="controls-panel">
+            <div class="control-group">
+                <label>Brush Type</label>
+                <select id="brushType">
+                    <option value="water">Paint Water (Solvent)</option>
+                    <option value="soluteA">Paint Solute A (Permeable)</option>
+                    <option value="soluteB">Paint Solute B (Impermeable to Membrane)</option>
+                    <option value="membrane">Paint Semi-Permeable Membrane</option>
+                    <option value="eraser">Eraser (Clear Cell)</option>
+                </select>
+            </div>
+
+            <div class="control-group">
+                <label id="brushValueLabel">Water Amount: <span id="brushValDisp">100</span></label>
+                <input type="range" id="brushSlider" min="0" max="200" value="100" step="5">
+            </div>
+
+            <hr style="border: 0; border-top: 1px solid #334155; margin: 5px 0;">
+
+            <div style="display: flex; gap: 10px;">
+                <button class="primary" id="startBtn" style="flex: 1;">Start Sim</button>
+                <button class="danger" id="pauseBtn" style="flex: 1;" disabled>Pause</button>
+            </div>
+            <button class="success" id="stepBtn">Step 1 Frame</button>
+            <button id="clearBtn">Clear Grid</button>
+
+            <div class="control-group" style="margin-top: 5px;">
+                <label>Detected Chambers & Totals</label>
+                <div class="chambers-box" id="chambersOutput">
+                    Run simulation or analyze to see chambers.
+                </div>
+            </div>
+        </div>
+    </div>
+
+<script>
+    const GRID_SIZE = 10;
+    const CELL_SIZE = 50; // 50x50 pixels per cell on 500x500 canvas
+    const canvas = document.getElementById('simCanvas');
+    const ctx = canvas.getContext('2d');
+
+    // Simulation Grid Data Structure
+    let grid = [];
+    let isRunning = false;
+    let simInterval = null;
+
+    // Brush state
+    let currentBrush = 'water';
+    let brushValue = 100;
+    let isDrawing = false;
+
+    function initGrid() {
+        grid = [];
+        for (let y = 0; y < GRID_SIZE; y++) {
+            let row = [];
+            for (let x = 0; x < GRID_SIZE; x++) {
+                row.push({
+                    water: 50,
+                    soluteA: 0,
+                    soluteB: 0,
+                    membrane: false,
+                });
+            }
+            grid.push(row);
+        }
+    }
+
+    initGrid();
+
+    // UI Elements
+    const brushTypeSelect = document.getElementById('brushType');
+    const brushSlider = document.getElementById('brushSlider');
+    const brushValueLabel = document.getElementById('brushValueLabel');
+    const brushValDisp = document.getElementById('brushValDisp');
+    const hoverInfo = document.getElementById('hoverInfo');
+    const chambersOutput = document.getElementById('chambersOutput');
+
+    brushTypeSelect.addEventListener('change', (e) => {
+        currentBrush = e.target.value;
+        if (currentBrush === 'membrane') {
+            brushSlider.disabled = true;
+            brushValueLabel.innerHTML = `Brush: Semi-Permeable Membrane`;
+        } else {
+            brushSlider.disabled = false;
+            updateBrushLabel();
+        }
+    });
+
+    function updateBrushLabel() {
+        let names = {
+            water: 'Water Amount',
+            soluteA: 'Solute A Amount',
+            soluteB: 'Solute B Amount',
+            eraser: 'Clear Value'
+        };
+        brushValDisp.innerText = brushValue;
+        brushValueLabel.innerHTML = `${names[currentBrush]}: <span id="brushValDisp">${brushValue}</span>`;
+    }
+
+    brushSlider.addEventListener('input', (e) => {
+        brushValue = parseFloat(e.target.value);
+        updateBrushLabel();
+    });
+
+    // Mouse interactions for painting cells
+    function getCellCoords(e) {
+        const rect = canvas.getBoundingClientRect();
+        const x = Math.floor((e.clientX - rect.left) / CELL_SIZE);
+        const y = Math.floor((e.clientY - rect.top) / CELL_SIZE);
+        if (x >= 0 && x < GRID_SIZE && y >= 0 && y < GRID_SIZE) {
+            return { x, y };
+        }
+        return null;
+    }
+
+    canvas.addEventListener('mousedown', (e) => {
+        isDrawing = true;
+        paintCell(e);
+    });
+
+    window.addEventListener('mouseup', () => {
+        isDrawing = false;
+    });
+
+    canvas.addEventListener('mousemove', (e) => {
+        const coords = getCellCoords(e);
+        if (coords) {
+            const cell = grid[coords.y][coords.x];
+            hoverInfo.innerHTML = `Cell [${coords.x}, ${coords.y}] | Water: ${cell.water.toFixed(1)} | Solute A: ${cell.soluteA.toFixed(1)} | Solute B: ${cell.soluteB.toFixed(1)} | Membrane: ${cell.membrane ? 'YES' : 'NO'}`;
+            if (isDrawing) {
+                paintCell(e);
+            }
+        }
+    });
+
+    function paintCell(e) {
+        const coords = getCellCoords(e);
+        if (!coords) return;
+        let cell = grid[coords.y][coords.x];
+
+        if (currentBrush === 'water') {
+            cell.water = brushValue;
+            cell.membrane = false;
+        } else if (currentBrush === 'soluteA') {
+            cell.soluteA = brushValue;
+            cell.membrane = false;
+        } else if (currentBrush === 'soluteB') {
+            cell.soluteB = brushValue;
+            cell.membrane = false;
+        } else if (currentBrush === 'membrane') {
+            cell.membrane = true;
+        } else if (currentBrush === 'eraser') {
+            cell.water = 0;
+            cell.soluteA = 0;
+            cell.soluteB = 0;
+            cell.membrane = false;
+        }
+        drawGrid();
+        analyzeChambers();
+    }
+
+    // Draw the grid state onto Canvas
+    function drawGrid() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        for (let y = 0; y < GRID_SIZE; y++) {
+            for (let x = 0; x < GRID_SIZE; x++) {
+                let cell = grid[y][x];
+                let px = x * CELL_SIZE;
+                let py = y * CELL_SIZE;
+
+                if (cell.membrane) {
+                    ctx.fillStyle = '#f59e0b'; // Amber for membrane
+                    ctx.fillRect(px, py, CELL_SIZE, CELL_SIZE);
+                    
+                    // Draw pattern for membrane
+                    ctx.strokeStyle = '#78350f';
+                    ctx.lineWidth = 2;
+                    ctx.beginPath();
+                    ctx.moveTo(px, py); ctx.lineTo(px + CELL_SIZE, py + CELL_SIZE);
+                    ctx.moveTo(px + CELL_SIZE, py); ctx.lineTo(px, py + CELL_SIZE);
+                    ctx.stroke();
+                } else {
+                    // Color mapping based on content volume/pressure
+                    let totalSolute = cell.soluteA + cell.soluteB;
+                    let blueIntensity = Math.min(255, Math.floor(cell.water * 1.2));
+                    let redIntensity = Math.min(255, Math.floor(totalSolute * 1.5));
+                    
+                    ctx.fillStyle = `rgb(${redIntensity}, 40, ${blueIntensity})`;
+                    ctx.fillRect(px, py, CELL_SIZE, CELL_SIZE);
+                }
+
+                // Grid lines
+                ctx.strokeStyle = '#334155';
+                ctx.lineWidth = 1;
+                ctx.strokeRect(px, py, CELL_SIZE, CELL_SIZE);
+
+                // Text overlay showing values directly on cell
+                if (!cell.membrane) {
+                    ctx.fillStyle = '#ffffff';
+                    ctx.font = '9px sans-serif';
+                    ctx.fillText(`W:${cell.water.toFixed(0)}`, px + 4, py + 14);
+                    ctx.fillStyle = '#fca5a5';
+                    ctx.fillText(`A:${cell.soluteA.toFixed(0)}`, px + 4, py + 26);
+                    ctx.fillStyle = '#86efac';
+                    ctx.fillText(`B:${cell.soluteB.toFixed(0)}`, px + 4, py + 38);
+                } else {
+                    ctx.fillStyle = '#1e293b';
+                    ctx.font = 'bold 10px sans-serif';
+                    ctx.fillText('MEMB', px + 10, py + 28);
+                }
+            }
+        }
+    }
+
+    // Fick's Law & Osmosis Simulation Step
+    function simulateStep() {
+        // Create a deep copy for calculations to prevent update bias in standard cellular automata
+        let nextGrid = JSON.parse(JSON.stringify(grid));
+        const D_water = 0.15; // Diffusion coefficient for water
+        const D_soluteA = 0.10; // Permeable solute diffusion
+        const D_soluteB = 0.05; // Larger solute diffusion
+
+        const dx = [{x:0, y:-1}, {x:0, y:1}, {x:-1, y:0}, {x:1, y:0}];
+
+        for (let y = 0; y < GRID_SIZE; y++) {
+            for (let x = 0; x < GRID_SIZE; x++) {
+                let cell = grid[y][x];
+                if (cell.membrane) continue; // Membranes don't fluid-exchange dynamically via diffusion
+
+                // Interact with 4 orthogonal neighbors
+                dx.forEach(d => {
+                    let nx = x + d.x;
+                    let ny = y + d.y;
+
+                    if (nx >= 0 && nx < GRID_SIZE && ny >= 0 && ny < GRID_SIZE) {
+                        let neighbor = grid[ny][nx];
+
+                        if (!neighbor.membrane) {
+                            // Fick's Law implementation: Flux proportional to concentration gradient
+                            // Water diffusion (Osmosis driven by concentration gradient differences)
+                            let waterDiff = (neighbor.water - cell.water) * D_water;
+                            nextGrid[y][x].water += waterDiff * 0.25;
+
+                            // Solute A diffusion (Fully permeable across non-membranes)
+                            let soluteADiff = (neighbor.soluteA - cell.soluteA) * D_soluteA;
+                            nextGrid[y][x].soluteA += soluteADiff * 0.25;
+
+                            // Solute B diffusion
+                            let soluteBDiff = (neighbor.soluteB - cell.soluteB) * D_soluteB;
+                            nextGrid[y][x].soluteB += soluteBDiff * 0.25;
+                        } 
+                        else {
+                            // Interaction ACROSS a semi-permeable membrane
+                            // Semi-permeable rule: Water passes freely (osmosis), Solute A passes slowly, Solute B is blocked completely.
+                            let waterOsmosis = (neighbor.water - cell.water) * (D_water * 0.5);
+                            nextGrid[y][x].water += waterOsmosis * 0.25;
+                            
+                            let soluteAPass = (neighbor.soluteA - cell.soluteA) * (D_soluteA * 0.1);
+                            nextGrid[y][x].soluteA += soluteAPass * 0.25;
+                            // Solute B is blocked by membrane: no flux changes applied.
+                        }
+                    }
+                });
+
+                // Ensure bounds stay physical (non-negative)
+                nextGrid[y][x].water = Math.max(0, nextGrid[y][x].water);
+                nextGrid[y][x].soluteA = Math.max(0, nextGrid[y][x].soluteA);
+                nextGrid[y][x].soluteB = Math.max(0, nextGrid[y][x].soluteB);
+            }
+        }
+
+        grid = nextGrid;
+        drawGrid();
+        analyzeChambers();
+    }
+
+    // Automatic Chamber Detection using Flood-Fill (Connected Components)
+    function analyzeChambers() {
+        let visited = Array(GRID_SIZE).fill(false).map(() => Array(GRID_SIZE).fill(false));
+        let chambers = [];
+
+        for (let y = 0; y < GRID_SIZE; y++) {
+            for (let x = 0; x < GRID_SIZE; x++) {
+                if (!grid[y][x].membrane && !visited[y][x]) {
+                    // Start flood fill for a chamber
+                    let chamberData = { id: chambers.length + 1, water: 0, soluteA: 0, soluteB: 0, cellsCount: 0 };
+                    let queue = [{x, y}];
+                    visited[y][x] = true;
+
+                    while (queue.length > 0) {
+                        let curr = queue.shift();
+                        let c = grid[curr.y][curr.x];
+
+                        chamberData.water += c.water;
+                        chamberData.soluteA += c.soluteA;
+                        chamberData.soluteB += c.soluteB;
+                        chamberData.cellsCount++;
+
+                        let neighbors = [
+                            {x: curr.x, y: curr.y - 1},
+                            {x: curr.x, y: curr.y + 1},
+                            {x: curr.x - 1, y: curr.y},
+                            {x: curr.x + 1, y: curr.y}
+                        ];
+
+                        neighbors.forEach(n => {
+                            if (n.x >= 0 && n.x < GRID_SIZE && n.y >= 0 && n.y < GRID_SIZE) {
+                                if (!grid[n.y][n.x].membrane && !visited[n.y][n.x]) {
+                                    visited[n.y][n.x] = true;
+                                    queue.push(n);
+                                }
+                            }
+                        });
+                    }
+                    chambers.push(chamberData);
+                }
+            }
+        }
+
+        // Render chambers summary to sidebar panel
+        if (chambers.length === 0) {
+            chambersOutput.innerHTML = "<i>No open chambers detected (grid full of membranes or empty).</i>";
+            return;
+        }
+
+        let html = "";
+        chambers.forEach(ch => {
+            html += `<div><b>Chamber ${ch.id}</b> (${ch.cellsCount} cells):<br>` +
+                    `&nbsp;&nbsp;Water: ${ch.water.toFixed(1)}<br>` +
+                    `&nbsp;&nbsp;Solute A: ${ch.soluteA.toFixed(1)}<br>` +
+                    `&nbsp;&nbsp;Solute B: ${ch.soluteB.toFixed(1)}</div><hr style="border:0; border-top:1px dashed #334155; margin:4px 0;">`;
+        });
+        chambersOutput.innerHTML = html;
+    }
+
+    // Control Event Listeners
+    document.getElementById('startBtn').addEventListener('click', () => {
+        if (!isRunning) {
+            isRunning = true;
+            simInterval = setInterval(simulateStep, 100);
+            document.getElementById('startBtn').disabled = true;
+            document.getElementById('pauseBtn').disabled = false;
+        }
+    });
+
+    document.getElementById('pauseBtn').addEventListener('click', () => {
+        isRunning = false;
+        clearInterval(simInterval);
+        document.getElementById('startBtn').disabled = false;
+        document.getElementById('pauseBtn').disabled = true;
+    });
+
+    document.getElementById('stepBtn').addEventListener('click', () => {
+        simulateStep();
+    });
+
+    document.getElementById('clearBtn').addEventListener('click', () => {
+        initGrid();
+        drawGrid();
+        analyzeChambers();
+    });
+
+    // Initial render setup
+    drawGrid();
+    analyzeChambers();
+</script>
+
+</body>
+</html>
